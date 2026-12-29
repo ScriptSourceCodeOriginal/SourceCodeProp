@@ -1,0 +1,174 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local PropRemote = Remotes:WaitForChild("PropEditable_Request")
+local unpackArgs = table.unpack or unpack
+
+local function th(id)
+	return "rbxthumb://type=Asset&id=" .. tostring(id) .. "&w=420&h=420"
+end
+
+-- [1] Main configuration & state
+local TARGET_PROP_COUNT = 15
+local PROP_Y = 2
+local BACK_DISTANCE = 8.5
+local SIDE_SPACING = 3.2
+local ROW_SPACING = 3.0
+local SELF_SPIN_SPEED = 0.28
+local STEP_DELAY = 0.28
+local HEARTBEAT_INTERVAL = 0.85
+
+local cachedProps = {}
+local lastScan = 0
+local lastSync = 0
+local lastFollowPos = nil
+local running = true
+local duplicating = false
+
+-- [2] Send prop remote request
+local function sendPropRequest(...)
+	local args = { ... }
+	pcall(function()
+		if PropRemote:IsA("RemoteFunction") then
+			PropRemote:InvokeServer(unpackArgs(args))
+		elseif PropRemote:IsA("RemoteEvent") then
+			PropRemote:FireServer(unpackArgs(args))
+		end
+	end)
+end
+
+-- [3] Scan & cache owned props
+local function getMyProps(force)
+	local now = os.clock()
+	if not force and (now - lastScan) < 2.5 and #cachedProps > 0 then
+		local alive = {}
+		for _, p in ipairs(cachedProps) do
+			if p and p.Parent then
+				table.insert(alive, p)
+			end
+		end
+		cachedProps = alive
+		return cachedProps
+	end
+	lastScan = now
+
+	local list = {}
+	local prefix = "Prop" .. LocalPlayer.Name
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("Model") and string.find(obj.Name, prefix, 1, true) then
+			table.insert(list, obj)
+			if #list >= TARGET_PROP_COUNT then
+				break
+			end
+		end
+	end
+	cachedProps = list
+	return list
+end
+
+-- [4] Move & color prop
+local function moveProp(model, cf)
+	if not model or not model.Parent then return end
+	sendPropRequest("BeginPreview", model)
+	sendPropRequest("SetCurrentCFrame", model, cf)
+	sendPropRequest("EndPreview", model)
+end
+
+local function colorProp(model, col)
+	if not model or not model.Parent then return end
+	sendPropRequest("ChangePropColor", model, col)
+end
+
+-- [5] Get character position & facing direction
+local function getMyRootCf()
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return nil end
+	local pos = hrp.Position
+	local look = hrp.CFrame.LookVector
+	local flatLook = Vector3.new(look.X, 0, look.Z)
+	if flatLook.Magnitude < 0.01 then
+		flatLook = Vector3.new(0, 0, -1)
+	else
+		flatLook = flatLook.Unit
+	end
+	return CFrame.lookAt(pos, pos + flatLook)
+end
+
+-- [6] Line formation behind player + spin in place
+local function placeLineSpinInPlace(props, rootCf, spinAngle)
+	local cols = 5
+	for i, prop in ipairs(props) do
+		if prop and prop.Parent then
+			local idx = i - 1
+			local col = idx % cols
+			local row = math.floor(idx / cols)
+			local sideOffset = (col - 2) * SIDE_SPACING
+			local backOffset = BACK_DISTANCE + (row * ROW_SPACING)
+			local slotWorld = rootCf:PointToWorldSpace(Vector3.new(sideOffset, PROP_Y, backOffset))
+			local cf = CFrame.new(slotWorld) * CFrame.Angles(0, spinAngle + (i * 0.25), 0)
+			task.spawn(moveProp, prop, cf)
+		end
+	end
+	lastSync = os.clock()
+	lastFollowPos = rootCf.Position
+end
+
+-- [7] Duplicate props up to target count
+local function duplicateToTargetCount(onProgress)
+	if duplicating then return end
+	duplicating = true
+
+	local props = getMyProps(true)
+	if #props == 0 then
+		duplicating = false
+		return props
+	end
+
+	local base = props[1]
+	local guard = 0
+	while duplicating and #props < TARGET_PROP_COUNT and guard < 25 do
+		guard += 1
+		sendPropRequest("DuplicateProp", base)
+		task.wait(0.85)
+		props = getMyProps(true)
+		if onProgress then
+			onProgress(#props, TARGET_PROP_COUNT)
+		end
+	end
+
+	duplicating = false
+	return props
+end
+
+-- [8] Main loop
+local function startSelfSpinLoop()
+	local spinAngle = 0
+	task.spawn(function()
+		while running do
+			task.wait(STEP_DELAY)
+			local now = os.clock()
+			local myCf = getMyRootCf()
+			local props = getMyProps(false)
+			if myCf and #props > 0 then
+				spinAngle += SELF_SPIN_SPEED
+				local moved = (not lastFollowPos) or ((myCf.Position - lastFollowPos).Magnitude > 0.65)
+				if moved or (now - lastSync) >= HEARTBEAT_INTERVAL then
+					placeLineSpinInPlace(props, myCf, spinAngle)
+				end
+			end
+		end
+	end)
+end
+-- Remember, this is not AI; I made this myself, inspired by dyton txt
+
+-- [9] Initial execution
+local initialProps = getMyProps(true)
+for i, p in ipairs(initialProps) do
+	task.spawn(colorProp, p, (i % 2 == 0) and Color3.fromRGB(0, 255, 110) or Color3.fromRGB(28, 28, 28))
+	task.wait(0.02)
+end
+startSelfSpinLoop()
