@@ -1,0 +1,17 @@
+I have a core Roblox Luau script that controls props in Brookhaven via the `PropEditable_Request` remote.
+Please understand the function structure inside this script and explain how to use it or integrate it into my own GUI/project.
+
+Summary of the script:
+1. `sendPropRequest(...)` -> sends commands to `PropEditable_Request` (supports both RemoteFunction and RemoteEvent).
+2. `getMyProps(force)` -> scans and caches up to 15 props owned by LocalPlayer (`"Prop" .. LocalPlayer.Name`).
+3. `moveProp(model, cf)` -> moves a prop using `BeginPreview`, `SetCurrentCFrame`, and `EndPreview`.
+4. `colorProp(model, col)` -> changes a prop's color using `ChangePropColor`.
+5. `getMyRootCf()` -> gets the CFrame position and flat facing direction (`LookVector`) of the LocalPlayer's character.
+6. `placeLineSpinInPlace(props, rootCf, spinAngle)` -> arranges props in a line behind the player and spins each prop in place.
+7. `duplicateToTargetCount(onProgress)` -> duplicates props up to `TARGET_PROP_COUNT` (15) with safe delays.
+8. `startSelfSpinLoop()` -> automatic loop that tracks player movement and updates prop positions/rotation.
+
+Your tasks:
+- Briefly and clearly explain the workflow and how to use each function.
+- Provide examples of how to connect them to GUI buttons (such as START/STOP, DUP 15, or adjusting `PROP_Y` height).
+- Do not modify the core logic unless I ask.
